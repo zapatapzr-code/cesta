@@ -1,11 +1,11 @@
 import { useMemo, useState, useEffect, useRef } from 'preact/hooks';
-import { useCatalog, search } from '../lib/catalog.js';
+import { useCatalog, search, productFor } from '../lib/catalog.js';
 import { useCol } from '../lib/db.js';
 import { CATALOG_STORES, PRICED_STORES, storeById } from '../lib/stores.js';
 import { addToList, fromProduct, findHabitual, toggleHabitual } from '../lib/actions.js';
 import { Thumb, Price, StoreBadge, StoreChip, toast, Empty } from './ui.jsx';
 import { IconSearch, IconPlus, IconStar, IconX, IconTag } from './icons.jsx';
-import { euro, cls, vibrate } from '../lib/util.js';
+import { euro, cls, vibrate, normalize } from '../lib/util.js';
 
 const SORTS = [
   ['relevance', 'Relevancia'],
@@ -15,29 +15,31 @@ const SORTS = [
 
 export function SearchView({ openProduct }) {
   const cat = useCatalog();
-  useCol('pantry');
+  const pantry = useCol('pantry');
   const [q, setQ] = useState('');
   const [category, setCategory] = useState(null);
   const [stores, setStores] = useState([]);
   const [sort, setSort] = useState('relevance');
   const [offers, setOffers] = useState(false);
+  const [favs, setFavs] = useState(false);
   const [limit, setLimit] = useState(40);
   const [dq, setDq] = useState('');
   useEffect(() => {
     const t = setTimeout(() => setDq(q), 140);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => setLimit(40), [dq, category, stores, sort, offers]);
+  useEffect(() => setLimit(40), [dq, category, stores, sort, offers, favs]);
 
-  const browsing = !dq && !category && !offers;
-  const res = useMemo(
-    () => (cat.status === 'ready' && !browsing ? search({ q: dq, cat: category, stores, sort, offers, limit }) : { total: 0, items: [] }),
-    [cat.status, dq, category, stores.join(), sort, offers, limit],
-  );
+  const browsing = !dq && !category && !offers && !favs;
+  const res = useMemo(() => {
+    if (cat.status !== 'ready' || browsing) return { total: 0, items: [] };
+    if (favs) return favResults({ pantry, q: dq, category, stores, sort, offers, limit });
+    return search({ q: dq, cat: category, stores, sort, offers, limit });
+  }, [cat.status, dq, category, stores.join(), sort, offers, limit, favs, pantry]);
 
   // Lo más barato de cada súper dentro de los resultados (por €/unidad).
   const cheapest = useMemo(() => {
-    if (!dq || res.total < 2) return [];
+    if (!dq || res.total < 2 || favs) return [];
     const all = search({ q: dq, cat: category, stores, sort: 'unit', limit: 400 }).items;
     return PRICED_STORES.map((s) => all.find((p) => p.s === s.id && p.pu != null)).filter(Boolean);
   }, [res]);
@@ -70,6 +72,9 @@ export function SearchView({ openProduct }) {
           {CATALOG_STORES.map((s) => (
             <StoreChip key={s.id} id={s.id} active={stores.includes(s.id)} onClick={() => toggleStore(s.id)} />
           ))}
+          <button class={cls('chip', favs && 'active')} onClick={() => setFavs(!favs)}>
+            <IconStar size={14} /> Habituales{pantry.length ? ` (${pantry.length})` : ''}
+          </button>
           <button class={cls('chip', offers && 'active')} onClick={() => setOffers(!offers)}>
             <IconTag size={14} /> Ofertas
           </button>
@@ -80,7 +85,7 @@ export function SearchView({ openProduct }) {
             </button>
           ))}
         </div>
-        {(category || dq) && (
+        {(category || dq || favs) && (
           <div class="chips scroll-x">
             {cat.categories.map((c) => (
               <button key={c.id} class={cls('chip', category === c.id && 'active')} onClick={() => setCategory(category === c.id ? null : c.id)}>
@@ -134,7 +139,7 @@ export function SearchView({ openProduct }) {
           </p>
           <div class="grid">
             {res.items.map((p) => (
-              <ProductCard key={p.id} p={p} onOpen={() => openProduct(p)} />
+              <ProductCard key={p.id} p={p} habit={res.habitOf?.get(p.id)} onOpen={() => openProduct(p)} />
             ))}
           </div>
           {res.total > res.items.length && (
@@ -142,15 +147,46 @@ export function SearchView({ openProduct }) {
               Ver más
             </button>
           )}
-          {!res.total && <Empty emoji="🔎" title="Nada por aquí" text="Prueba con otra palabra o quita filtros." />}
+          {!res.total &&
+            (favs && !pantry.length ? (
+              <Empty emoji="⭐" title="Aún no tenéis habituales" text="Toca la estrella de un producto para tenerlo siempre a mano aquí y en «En casa»." />
+            ) : (
+              <Empty emoji="🔎" title="Nada por aquí" text="Prueba con otra palabra o quita filtros." />
+            ))}
         </>
       )}
     </div>
   );
 }
 
-export function ProductCard({ p, onOpen }) {
-  const habitual = !!findHabitual(fromProduct(p));
+// Habituales: el producto elegido para cada uno en cada súper (o su
+// equivalente sugerido), para comparar de un vistazo lo que compráis siempre.
+function favResults({ pantry, q, category, stores, sort, offers, limit }) {
+  const words = normalize(q).split(' ').filter(Boolean);
+  const storeIds = (stores.length ? stores : CATALOG_STORES.map((s) => s.id));
+  const seen = new Set();
+  const items = [];
+  const habits = [...pantry].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  for (const h of habits) {
+    if (category && h.cat !== category) continue;
+    const text = normalize(h.name);
+    for (const s of storeIds) {
+      const p = productFor(h, s).p;
+      if (!p || seen.has(p.id)) continue;
+      if (words.length && !words.every((w) => text.includes(w) || p._k.includes(w))) continue;
+      if (offers && !p.pp && !p.promo) continue;
+      seen.add(p.id);
+      items.push({ p, h });
+    }
+  }
+  const key = sort === 'price' ? (x) => x.p.p ?? 1e9 : sort === 'unit' ? (x) => x.p.pu ?? 1e9 : null;
+  if (key) items.sort((a, b) => key(a) - key(b));
+  return { total: items.length, items: items.slice(0, limit).map((x) => x.p), habitOf: new Map(items.map((x) => [x.p.id, x.h])) };
+}
+
+export function ProductCard({ p, onOpen, habit }) {
+  const own = findHabitual(fromProduct(p));
+  const habitual = !!(own || habit);
   const [added, setAdded] = useState(false);
   return (
     <div class="pcard" onClick={onOpen}>
@@ -165,6 +201,10 @@ export function ProductCard({ p, onOpen }) {
           aria-label="Habitual"
           onClick={(e) => {
             e.stopPropagation();
+            if (!own && habit) {
+              if (confirm(`¿Quitar «${habit.name}» de vuestros habituales?`)) toggleHabitual(habit), toast('Ya no es habitual');
+              return;
+            }
             toast(toggleHabitual(fromProduct(p)) ? 'Guardado como habitual' : 'Ya no es habitual');
           }}
         >
@@ -172,6 +212,7 @@ export function ProductCard({ p, onOpen }) {
         </button>
       </div>
       <div class="pcard-body">
+        {habit && habit.name !== p.n && <div class="pcard-habit clamp1">★ {habit.name}</div>}
         <div class="pcard-name clamp2">{p.n}</div>
         <div class="muted small clamp1">{p.f || ' '}</div>
         <div class="pcard-foot">

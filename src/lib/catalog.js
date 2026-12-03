@@ -143,7 +143,7 @@ function similarity(a, b) {
 
 // Categoría más habitual de los productos cuyo tipo (primera palabra) es `head`.
 const catGuess = new Map();
-function inferCategory(head) {
+export function inferCategory(head) {
   if (!head) return null;
   if (catGuess.has(head)) return catGuess.get(head);
   const count = {};
