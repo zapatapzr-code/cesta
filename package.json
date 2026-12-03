@@ -1,0 +1,22 @@
+{
+  "name": "cesta",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "scrape": "node scripts/scrape.mjs",
+    "import-alcampo": "node scripts/import-alcampo.mjs"
+  },
+  "dependencies": {
+    "firebase": "^13.4.0",
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "vite": "^8.4.1",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

@@ -1,0 +1,63 @@
+# Actualiza el catálogo (productos, fotos y precios) cada semana y publica la
+# app en GitHub Pages. También se ejecuta al hacer push y a mano.
+name: Catálogo semanal y despliegue
+
+on:
+  schedule:
+    - cron: '17 4 * * 1' # lunes 04:17 UTC (antes de abrir los súpers)
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Descargar catálogo de los súpers
+        if: github.event_name != 'push'
+        run: npm run scrape
+
+      - name: Guardar catálogo en el repositorio
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "cesta-bot"
+          git config user.email "cesta-bot@users.noreply.github.com"
+          git add public/data/catalog.json
+          git diff --cached --quiet || git commit -m "Catálogo semanal $(date +%F)"
+          git push
+
+      - name: Compilar
+        run: npm run build
+        env:
+          # Configuración web de Firebase (no es secreta, pero así no va en el código).
+          VITE_FIREBASE_CONFIG: ${{ vars.FIREBASE_CONFIG }}
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
