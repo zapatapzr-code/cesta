@@ -3,6 +3,7 @@
 // si hay un "hogar" configurado, se sincronizan en tiempo real con Firestore.
 import { useEffect, useState } from 'preact/hooks';
 import { uid, randomCode } from './util.js';
+import BUILTIN_CONFIG from '../firebase-config.js';
 
 export const COLS = ['items', 'pantry', 'trips', 'prices', 'members'];
 const LS = 'cesta:';
@@ -100,9 +101,9 @@ function applyRemote(col, docs) {
 // -------------------------------------------------------------- sincronizar
 const ENV_CONFIG = (() => {
   try {
-    return import.meta.env.VITE_FIREBASE_CONFIG ? JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG) : null;
+    return import.meta.env.VITE_FIREBASE_CONFIG ? JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG) : BUILTIN_CONFIG;
   } catch {
-    return null;
+    return BUILTIN_CONFIG;
   }
 })();
 export const firebaseConfig = () => settings.fbConfig || ENV_CONFIG;
